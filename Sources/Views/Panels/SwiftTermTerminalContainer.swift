@@ -9,7 +9,6 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
     @ObservedObject var daemonService: LocalDaemonService
     @ObservedObject var workspace: WorkspaceManager
     @ObservedObject var preferences: EditorPreferences
-    @ObservedObject var aiService: AIAgentService
     @ObservedObject var gitService: GitService
     var xtoolService: XtoolBuildService? = nil
     var theosService: TheosBuildService? = nil
@@ -21,7 +20,6 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
         daemonService: LocalDaemonService,
         workspace: WorkspaceManager,
         preferences: EditorPreferences,
-        aiService: AIAgentService,
         gitService: GitService,
         xtoolService: XtoolBuildService? = nil,
         theosService: TheosBuildService? = nil,
@@ -32,7 +30,6 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
         self.daemonService = daemonService
         self.workspace = workspace
         self.preferences = preferences
-        self.aiService = aiService
         self.gitService = gitService
         self.xtoolService = xtoolService
         self.theosService = theosService
@@ -101,7 +98,6 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
         private var historyCursor: Int = 0
         private var localCWD: URL?
         private var lastSyncedWorkspaceRoot: URL?
-        private var activeREPL: String? = nil
         private var isExecutingAsyncCommand: Bool = false
         private var utf8Accumulator: [UInt8] = []
         private var escapeBuffer: [UInt8] = []
@@ -181,7 +177,7 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
                     ? "\u{001B}[1;32m24/7 Keep-Alive ON\u{001B}[0m"
                     : "\u{001B}[33mKeep-Alive OFF\u{001B}[0m"
                 tv.feed(text: "\u{001B}[1;36m3012 Workstation Terminal v3.7\u{001B}[0m (\(keepTag) • Full Sandbox R/W)\r\n")
-                tv.feed(text: "Supports Windows + Linux CLI, \u{001B}[1;35mclaude\u{001B}[0m / \u{001B}[1;35mopencode\u{001B}[0m, \u{001B}[36mcode <file>\u{001B}[0m, \u{001B}[36mgit\u{001B}[0m, \u{001B}[36mg++/py/node\u{001B}[0m, \u{001B}[36mzip\u{001B}[0m. Type \u{001B}[1;33mhelp\u{001B}[0m.\r\n")
+                tv.feed(text: "Supports Windows + Linux CLI, \u{001B}[36mcode <file>\u{001B}[0m, \u{001B}[36mgit\u{001B}[0m, \u{001B}[36mg++/py/node\u{001B}[0m, \u{001B}[36mzip\u{001B}[0m. Type \u{001B}[1;33mhelp\u{001B}[0m.\r\n")
             }
         }
 
@@ -191,11 +187,7 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
             let dirName = (cwd.standardizedFileURL == parent.workspace.rootURL.standardizedFileURL)
                 ? "Workspace"
                 : cwd.lastPathComponent
-            if let repl = activeREPL {
-                terminalView?.feed(text: "\u{001B}[1;35m\(repl)\u{001B}[0m:\u{001B}[1;34m\(dirName)\u{001B}[0m> ")
-            } else {
-                terminalView?.feed(text: "\u{001B}[1;32m3012\u{001B}[0m:\u{001B}[1;34m\(dirName)\u{001B}[0m$ ")
-            }
+            terminalView?.feed(text: "\u{001B}[1;32m3012\u{001B}[0m:\u{001B}[1;34m\(dirName)\u{001B}[0m$ ")
         }
 
         func makeTerminalShortcutBar() -> UIView {
@@ -234,15 +226,12 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
                 ("&&", nil, Array(" && ".utf8)),
                 ("make", nil, Array("make\r".utf8)),
                 ("make pkg", nil, Array("make -j2 package FINALPACKAGE=1\r".utf8)),
-                ("claude", nil, Array("claude ".utf8)),
-                ("opencode", nil, Array("opencode ".utf8)),
                 ("xtool", nil, Array("xtool ".utf8)),
                 ("code", nil, Array("code ".utf8)),
                 ("dir", nil, Array("dir\r".utf8))
             ]
 
             for item in keys {
-                let isCLI = (item.label == "claude" || item.label == "opencode")
                 let isMake = (item.label == "make" || item.label == "make pkg")
                 var config = UIButton.Configuration.filled()
                 config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
@@ -250,8 +239,8 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
                 config.background.cornerRadius = 5
                 config.baseBackgroundColor = isMake
                     ? UIColor.systemGreen.withAlphaComponent(0.24)
-                    : (isCLI ? UIColor.systemPurple.withAlphaComponent(0.25) : UIColor.white.withAlphaComponent(0.14))
-                config.baseForegroundColor = isMake ? UIColor.systemGreen : (isCLI ? UIColor.systemPurple : .white)
+                    : UIColor.white.withAlphaComponent(0.14)
+                config.baseForegroundColor = isMake ? UIColor.systemGreen : .white
                 if let sf = item.sfSymbol {
                     config.image = UIImage(
                         systemName: sf,
@@ -388,12 +377,7 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
                     let wasExecuting = isExecutingAsyncCommand
                     isExecutingAsyncCommand = false
                     isDrainingCommands = false
-                    if let repl = activeREPL {
-                        activeREPL = nil
-                        tv.feed(text: "^C\r\nLeft \(repl) interactive CLI.\r\n")
-                    } else {
-                        tv.feed(text: "^C\r\n")
-                    }
+                    tv.feed(text: "^C\r\n")
                     if !wasExecuting {
                         printLocalPrompt()
                     }
@@ -401,12 +385,6 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
                 }
                 if b == 0x04 { // Ctrl+D
                     lastWasCR = false
-                    if let repl = activeREPL {
-                        activeREPL = nil
-                        localLineBuffer = ""
-                        tv.feed(text: "\r\nExited \(repl) REPL.\r\n")
-                        printLocalPrompt()
-                    }
                     continue
                 }
                 if b == 0x0C { // Ctrl+L
@@ -504,7 +482,7 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
 
             var candidates: [String] = []
             if parts.count <= 1 {
-                let cmds = ["claude", "opencode", "xtool", "code", "open", "dir", "ls", "cd", "cls", "clear", "pwd", "tree", "type", "cat", "copy", "cp", "move", "mv", "del", "rm", "mkdir", "rmdir", "touch", "findstr", "grep", "git", "gh", "gcc", "g++", "python", "node", "swift", "run", "npm", "zip", "unzip", "wget", "curl", "ping", "ipconfig", "systeminfo", "tasklist", "taskkill", "ps", "kill", "bot", "keepalive", "files", "set", "help"]
+                let cmds = ["xtool", "code", "open", "dir", "ls", "cd", "cls", "clear", "pwd", "tree", "type", "cat", "copy", "cp", "move", "mv", "del", "rm", "mkdir", "rmdir", "touch", "findstr", "grep", "git", "gh", "gcc", "g++", "python", "node", "swift", "run", "npm", "zip", "unzip", "wget", "curl", "ping", "ipconfig", "systeminfo", "tasklist", "taskkill", "ps", "kill", "bot", "keepalive", "files", "set", "help"]
                 candidates.append(contentsOf: cmds.filter { token.isEmpty || $0.lowercased().hasPrefix(token.lowercased()) })
             }
 
@@ -529,24 +507,6 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
         private func dispatchEnteredLine(_ rawLine: String, in tv: TerminalView) async {
             let cwd = localCWD ?? parent.workspace.rootURL
 
-            if let repl = activeREPL {
-                let low = rawLine.lowercased()
-                if low == "exit" || low == "quit" || low == "/exit" || low == "/quit" {
-                    activeREPL = nil
-                    tv.feed(text: "Left \(repl) interactive mode.\r\n")
-                    return
-                }
-                await parent.aiService.runTerminalAgentCLI(
-                    cliName: repl,
-                    rawArgs: rawLine,
-                    cwd: cwd,
-                    workspace: parent.workspace,
-                    lastConsoleOutput: parent.runner.consoleOutput
-                ) { [weak tv] chunk in
-                    tv?.feed(text: chunk.replacingOccurrences(of: "\n", with: "\r\n"))
-                }
-                return
-            }
 
             let segments = splitChainedCommands(rawLine)
             for seg in segments {
@@ -606,13 +566,7 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
             switch cmd {
             case "help", "/?", "man":
                 emit("""
-                \u{001B}[1;36m3012 Workstation Terminal — Windows + Linux + AI Coding CLI (Full Sandbox R/W)\u{001B}[0m
-
-                \u{001B}[1;35mAI Coding CLI (Full Read/Write Workspace Access):\u{001B}[0m
-                  claude "<prompt>"       Run Claude Code CLI directly on project files
-                  opencode "<prompt>"     Run OpenCode CLI directly on project files
-                  claude / opencode       Enter interactive AI CLI mode (REPL)
-                  claude auth <API_KEY>   Save key to iOS Keychain (or use 'models', 'model <id>')
+                \u{001B}[1;36m3012 Workstation Terminal — Windows + Linux CLI (Full Sandbox R/W)\u{001B}[0m
 
                 \u{001B}[1;32mOpen & Edit Files in 3012 IDE:\u{001B}[0m
                   code <file>             Open (or create & open) file in 3012 Code Editor
@@ -639,24 +593,6 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
                   bot new [token] | bg <file> | ps / tasklist | logs <pid> | kill / taskkill <pid> | keepalive [on|off]
                 \n
                 """)
-
-            // MARK: AI Coding CLI
-            case "claude", "opencode", "ai", "agent":
-                let cliLabel = (cmd == "ai" || cmd == "agent") ? "claude" : cmd
-                if rawArgString.isEmpty {
-                    activeREPL = cliLabel
-                    emit("\u{001B}[1;35m[\(cliLabel.uppercased()) INTERACTIVE CLI]\u{001B}[0m Full Workspace Read/Write ready at \(workspaceRelativeLabel(cwd)).\n")
-                    emit("Type any coding task, 'models', 'auth <API_KEY>', or 'exit' to return.\n")
-                } else {
-                    await parent.aiService.runTerminalAgentCLI(
-                        cliName: cliLabel,
-                        rawArgs: rawArgString,
-                        cwd: cwd,
-                        workspace: parent.workspace,
-                        lastConsoleOutput: parent.runner.consoleOutput,
-                        onPrint: emit
-                    )
-                }
 
             // MARK: Open in Editor
             case "code", "open", "edit", "notepad", "nano", "vim":
@@ -929,7 +865,7 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
 
             case "find", "where", "which":
                 guard let q = args.last(where: { !$0.hasPrefix("-") }) else { emit("usage: \(cmd) <name>\n"); return }
-                let builtins = ["claude", "opencode", "code", "open", "dir", "ls", "cd", "cls", "clear", "git", "gh", "gcc", "g++", "clang", "python", "node", "swift", "npm", "zip", "unzip", "wget", "curl", "ping"]
+                let builtins = ["code", "open", "dir", "ls", "cd", "cls", "clear", "git", "gh", "gcc", "g++", "clang", "python", "node", "swift", "npm", "zip", "unzip", "wget", "curl", "ping"]
                 if (cmd == "which" || cmd == "where") && builtins.contains(q.lowercased()) {
                     emit("/usr/local/bin/\(q.lowercased()) (3012 Workstation Built-in)\n")
                 } else {
@@ -1225,7 +1161,7 @@ public struct SwiftTermTerminalContainer: UIViewRepresentable {
                 let model = UIDevice.current.model
                 emit("""
                 Host OS      : iOS \(sysVer) (\(model) • Non-Jailbreak Secure Container)
-                Shell Engine : 3012 Full Workstation Terminal v3.7 (Windows + Linux + AI CLI)
+                Shell Engine : 3012 Full Workstation Terminal v3.7 (Windows + Linux CLI)
                 Workspace    : On My iPhone > 3012 > Workspace
                 Sandbox Path : \(parent.workspace.rootURL.path)
                 Battery      : \(parent.daemonService.batteryPercentage)% (\(parent.daemonService.isCharging ? "Charging" : "Battery"))

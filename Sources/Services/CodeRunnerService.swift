@@ -481,7 +481,6 @@ public final class CodeRunnerService: ObservableObject {
         case "help":
             shellHistory.append("""
             Available commands:
-              claude / opencode  Run AI Coding CLI directly on project files
               code <file>        Open or create & open file in 3012 Editor
               dir / ls | cd | pwd | tree | type / cat | copy / cp | move / mv | del / rm
               gcc / g++ / python / node / swift / npm / git / zip / unzip / wget / curl / ping

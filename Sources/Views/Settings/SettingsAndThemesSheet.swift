@@ -511,7 +511,6 @@ public struct SettingsAndThemesSheet: View {
                     shortcutRow("Cmd + P", preferences.tr("Mở Command Palette & tìm nhanh file", "Open Command Palette & Quick Open"))
                     shortcutRow("Cmd + /", preferences.tr("Bật/tắt chú thích dòng (Toggle Comment)", "Toggle Line Comment"))
                     shortcutRow("Cmd + B", preferences.tr("Đóng/mở thanh Explorer bên trái", "Toggle Left Explorer Sidebar"))
-                    shortcutRow("Cmd + I", preferences.tr("Đóng/mở khung Coding Agent", "Toggle Coding Agent Panel"))
                     shortcutRow("Cmd + J", preferences.tr("Đóng/mở bảng Terminal / Problems / Web F12", "Toggle Terminal / Problems / Web F12"))
                 }
             }

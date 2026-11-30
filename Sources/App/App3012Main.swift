@@ -16,7 +16,6 @@ struct App3012Main: App {
     @StateObject private var workspace = WorkspaceManager()
     @StateObject private var liveServer = LiveServerService()
     @StateObject private var runner = CodeRunnerService()
-    @StateObject private var aiService = AIAgentService()
     @StateObject private var gitService = GitService()
     @StateObject private var sshService = SSHWorkspaceService()
     @StateObject private var extStore = ExtensionStoreService()
@@ -34,7 +33,6 @@ struct App3012Main: App {
                 workspace: workspace,
                 liveServer: liveServer,
                 runner: runner,
-                aiService: aiService,
                 gitService: gitService,
                 sshService: sshService,
                 extStore: extStore,
@@ -56,7 +54,6 @@ public struct MainIDEWorkspaceView: View {
     @ObservedObject var workspace: WorkspaceManager
     @ObservedObject var liveServer: LiveServerService
     @ObservedObject var runner: CodeRunnerService
-    @ObservedObject var aiService: AIAgentService
     @ObservedObject var gitService: GitService
     @ObservedObject var sshService: SSHWorkspaceService
     @ObservedObject var extStore: ExtensionStoreService
@@ -71,7 +68,6 @@ public struct MainIDEWorkspaceView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var showLeftExplorer: Bool = false
-    @State private var showRightAIPanel: Bool = false
     @State private var showBottomPanel: Bool = false
     @State private var bottomTab: BottomPanelTab = .terminal
     @State private var bottomDetent: BottomPanelDetent = .half
@@ -116,13 +112,11 @@ public struct MainIDEWorkspaceView: View {
     @State private var showGoToLineAlert: Bool = false
     @State private var goToLineInput: String = ""
 
-    // Resizable Split View States (Editor/Markdown Split, Bottom Panel Height, Right AI Agent Width)
+    // Resizable Split View States (Editor/Markdown Split, Bottom Panel Height)
     @State private var editorSplitRatio: CGFloat = 0.50
     @State private var dragStartEditorSplitRatio: CGFloat? = nil
     @State private var customBottomPanelHeight: CGFloat? = nil
     @State private var dragStartBottomHeight: CGFloat? = nil
-    @State private var rightAIPanelRatio: CGFloat = 0.38
-    @State private var dragStartRightAIWidth: CGFloat? = nil
 
     public var body: some View {
         let palette = preferences.activePalette
@@ -157,7 +151,7 @@ public struct MainIDEWorkspaceView: View {
                             }
                         }
 
-                        // 4. Central Workspace Area (Editor / Markdown Preview + Optional Side-by-Side Agent)
+                        // 4. Central Workspace Area (Editor / Markdown Preview)
                         HStack(spacing: 0) {
                             VStack(spacing: 0) {
                                 if let activeTab = workspace.activeTab {
@@ -171,10 +165,6 @@ public struct MainIDEWorkspaceView: View {
                                 }
                             }
 
-                            // Side-by-side Coding Agent Panel when screen is wide (Landscape iPhone / iPad)
-                            if !isFullScreenZenMode && showRightAIPanel && isWideLayout {
-                                rightAISplitSection(totalWidth: geo.size.width, palette: palette)
-                            }
                         }
                     }
                     .background(Color(hex: palette.editorBackground))
@@ -209,10 +199,6 @@ public struct MainIDEWorkspaceView: View {
                                 withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                                     showLeftExplorer = true
                                 }
-                            } else if value.startLocation.x > geo.size.width - 24 && value.translation.width < -55 {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                    showRightAIPanel = true
-                                }
                             }
                         }
                 )
@@ -224,17 +210,15 @@ public struct MainIDEWorkspaceView: View {
 
             // Portrait Overlay Drawers Layer (Respects Safe Area & Keyboard)
             GeometryReader { overlayGeo in
-                let isWideLayout = overlayGeo.size.width >= 680
 
                 ZStack(alignment: .leading) {
                     // Dimming Backdrop for Portrait Drawers
-                    if showLeftExplorer || (showRightAIPanel && !isWideLayout) {
+                    if showLeftExplorer {
                         Color.black.opacity(0.42)
                             .ignoresSafeArea()
                             .onTapGesture {
                                 withAnimation(.easeInOut(duration: 0.2)) {
                                     showLeftExplorer = false
-                                    if !isWideLayout { showRightAIPanel = false }
                                 }
                             }
                     }
@@ -311,29 +295,6 @@ public struct MainIDEWorkspaceView: View {
                         .zIndex(10)
                     }
 
-                    // Right Coding Agent Drawer (Portrait Overlay mode)
-                    if showRightAIPanel && !isWideLayout {
-                        HStack(spacing: 0) {
-                            Spacer()
-                            AIAgentSidePanel(
-                                aiService: aiService,
-                                workspace: workspace,
-                                runner: runner,
-                                preferences: preferences,
-                                intelligence: intelligence,
-                                gitService: gitService,
-                                onClose: {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
-                                        showRightAIPanel = false
-                                    }
-                                }
-                            )
-                            .frame(width: min(overlayGeo.size.width * 0.88, 360))
-                            .shadow(color: .black.opacity(0.45), radius: 14, x: -4, y: 0)
-                        }
-                        .transition(.move(edge: .trailing))
-                        .zIndex(11)
-                    }
                 }
             }
         }
@@ -759,24 +720,17 @@ public struct MainIDEWorkspaceView: View {
             workspace: workspace,
             preferences: preferences,
             intelligence: intelligence,
-            aiService: aiService,
             gitService: gitService,
             xtoolService: xtoolService,
             theosService: theosService,
             onJumpToLine: { line in
                 triggerJumpToLine(line)
             },
-            onFixDiagnosticWithAgent: { diag in
-                fixDiagnosticWithAgent(diag)
-            },
             onOpenDaemonManager: {
                 showDaemonManagerSheet = true
             },
             onOpenShareSheet: {
                 showLiveShareSheet = true
-            },
-            onFixRawErrorWithAgent: { rawError in
-                fixRawErrorWithAgent(rawError)
             },
             onOpenSSHQuickSheet: {
                 showSSHQuickSheet = true
@@ -793,43 +747,6 @@ public struct MainIDEWorkspaceView: View {
         }
     }
 
-    @ViewBuilder
-    private func rightAISplitSection(totalWidth: CGFloat, palette: IDEColorPalette) -> some View {
-        let maxAIW = max(280, totalWidth * 0.65)
-        let activeAIW = min(max(totalWidth * rightAIPanelRatio, 240), maxAIW)
-        resizableSplitBar(
-            isHorizontal: false,
-            palette: palette,
-            onDragChanged: { value in
-                if dragStartRightAIWidth == nil {
-                    dragStartRightAIWidth = activeAIW
-                }
-                let baseW = dragStartRightAIWidth ?? activeAIW
-                let clampedW = min(max(baseW - value.translation.width, 240), maxAIW)
-                rightAIPanelRatio = clampedW / max(totalWidth, 1)
-            },
-            onDragEnded: {
-                dragStartRightAIWidth = nil
-            },
-            onDoubleTapReset: {
-                rightAIPanelRatio = 0.38
-            }
-        )
-        AIAgentSidePanel(
-            aiService: aiService,
-            workspace: workspace,
-            runner: runner,
-            preferences: preferences,
-            intelligence: intelligence,
-            gitService: gitService,
-            onClose: {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showRightAIPanel = false
-                }
-            }
-        )
-        .frame(width: activeAIW)
-    }
 
     @ViewBuilder
     private func resizableSplitBar(
@@ -923,11 +840,6 @@ public struct MainIDEWorkspaceView: View {
                     } else if let top = intelligence.completions.first,
                               range.location < top.replaceRange.location || range.location > top.replaceRange.upperBound {
                         intelligence.clearCompletions()
-                    }
-                },
-                onToggleAI: {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                        showRightAIPanel.toggle()
                     }
                 },
                 onTriggerGoToLine: {
@@ -1214,54 +1126,6 @@ public struct MainIDEWorkspaceView: View {
                 .buttonStyle(.plain)
 
                 // 4.2 Quick Line / Clipboard Menu (Cut, Select All, Duplicate/Delete Line)
-                if activeTab.selectedRangeLength > 0 {
-                    Menu {
-                        Button {
-                            runSelectionAIAction(
-                                slashCommand: "/explain",
-                                instruction: "Giải thích rõ đoạn code đang chọn ở trên hoạt động như thế nào."
-                            )
-                        } label: {
-                            Label(preferences.tr("Giải thích đoạn chọn (/explain)", "Explain Selection (/explain)"), systemImage: "text.bubble")
-                        }
-                        Button {
-                            runSelectionAIAction(
-                                slashCommand: "/refactor",
-                                instruction: "Tối ưu / Refactor đoạn code đang chọn cho sạch hơn, nhanh hơn và đề xuất bằng <file_edit>."
-                            )
-                        } label: {
-                            Label(preferences.tr("Tối ưu đoạn chọn (/refactor)", "Refactor Selection (/refactor)"), systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        Button {
-                            runSelectionAIAction(
-                                slashCommand: "/fix",
-                                instruction: "Tìm lỗi tiềm ẩn trong đoạn code đang chọn và sửa lại bằng <file_edit>."
-                            )
-                        } label: {
-                            Label(preferences.tr("Tìm & sửa lỗi đoạn chọn (/fix)", "Fix Selection (/fix)"), systemImage: "wrench.and.screwdriver")
-                        }
-                        Button {
-                            runSelectionAIAction(
-                                slashCommand: "/test",
-                                instruction: "Viết Unit Test cho đoạn code đang chọn và đề xuất bằng <file_edit>."
-                            )
-                        } label: {
-                            Label(preferences.tr("Viết Test cho đoạn chọn (/test)", "Generate Tests (/test)"), systemImage: "checkmark.seal")
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "cpu")
-                                .font(.system(size: 9.5, weight: .bold))
-                            Text("AI")
-                                .font(.system(size: 9.5, weight: .bold))
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color(hex: palette.accent).opacity(0.22))
-                        .foregroundColor(Color(hex: palette.accent))
-                        .cornerRadius(4)
-                    }
-                }
 
                 Menu {
                     Button { triggerQuickAction(.undo) } label: {
@@ -1646,7 +1510,7 @@ public struct MainIDEWorkspaceView: View {
         return .green
     }
 
-    // MARK: - Top Header Bar (Workspace + Quick Undo/Redo/Copy/Paste + Run + Agent)
+    // MARK: - Top Header Bar (Workspace + Quick Undo/Redo/Copy/Paste + Run)
     @ViewBuilder
     private func topHeaderBar(palette: IDEColorPalette, containerWidth: CGFloat) -> some View {
         let isUltraNarrow = containerWidth < 355
@@ -1747,6 +1611,22 @@ public struct MainIDEWorkspaceView: View {
                 .cornerRadius(6)
                 .fixedSize(horizontal: true, vertical: false)
             }
+
+            // Dedicated Terminal Show/Hide Toggle (visible counterpart of the Cmd+J shortcut)
+            Button {
+                bottomTab = .terminal
+                withAnimation { showBottomPanel.toggle() }
+            } label: {
+                Image(systemName: "terminal")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 26, height: 26)
+                    .background((showBottomPanel && bottomTab == .terminal) ? Color(hex: palette.accent) : Color(hex: palette.currentLineBackground))
+                    .foregroundColor((showBottomPanel && bottomTab == .terminal) ? .white : Color(hex: palette.foreground))
+                    .cornerRadius(6)
+            }
+            .buttonStyle(.plain)
+            .help(preferences.tr("Hiện/ẩn Terminal", "Show/Hide Terminal"))
+            .accessibilityLabel(preferences.tr("Hiện/ẩn Terminal", "Show/Hide Terminal"))
 
             // Tools & Intelligence Menu (Equatable wrapper prevents scroll reset on high-frequency updates)
             HeaderToolsMenuView(
@@ -1853,25 +1733,6 @@ public struct MainIDEWorkspaceView: View {
             )
             .equatable()
 
-            // Coding Agent Button
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                    showRightAIPanel.toggle()
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(isCompactPhone ? "AI" : "Agent")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .padding(.horizontal, isCompactPhone ? 6.5 : 8)
-                .padding(.vertical, 5)
-                .background(showRightAIPanel ? Color(hex: palette.accent) : Color(hex: palette.currentLineBackground))
-                .foregroundColor(showRightAIPanel ? .white : Color(hex: palette.accent))
-                .cornerRadius(6)
-                .fixedSize(horizontal: true, vertical: false)
-            }
         }
         .padding(.horizontal, isUltraNarrow ? 6 : 8)
         .frame(height: 38)
@@ -2139,12 +2000,6 @@ public struct MainIDEWorkspaceView: View {
             }
             .keyboardShortcut("b", modifiers: .command)
             Button("") {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                    showRightAIPanel.toggle()
-                }
-            }
-            .keyboardShortcut("i", modifiers: .command)
-            Button("") {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     showBottomPanel.toggle()
                 }
@@ -2179,13 +2034,13 @@ public struct MainIDEWorkspaceView: View {
                     }
 
                     Text(preferences.tr(
-                        "Vuốt mép trái: Explorer • Git • SSH SFTP • OpenVSX\nVuốt mép phải: Coding Agent   |   Cmd+P: Command Palette",
-                        "Swipe left edge: Explorer • Git • SSH SFTP • OpenVSX\nSwipe right edge: Coding Agent   |   Cmd+P: Command Palette",
-                        zh: "左边缘右滑：Explorer • Git • SSH SFTP • OpenVSX\n右边缘左滑：Coding Agent   |   Cmd+P：命令面板",
-                        ja: "左端スワイプ：Explorer • Git • SSH SFTP • OpenVSX\n右端スワイプ：Coding Agent   |   Cmd+P：コマンドパレット",
-                        ko: "왼쪽 스와이프: Explorer • Git • SSH SFTP • OpenVSX\n오른쪽 스와이프: Coding Agent   |   Cmd+P: 명령 팔레트",
-                        ru: "Свайп слева: Explorer • Git • SSH SFTP • OpenVSX\nСвайп справа: Coding Agent   |   Cmd+P: Палитра команд",
-                        es: "Deslizar izq.: Explorer • Git • SSH SFTP • OpenVSX\nDeslizar der.: Coding Agent   |   Cmd+P: Paleta de comandos"
+                        "Vuốt mép trái: Explorer • Git • SSH SFTP • OpenVSX   |   Cmd+P: Command Palette",
+                        "Swipe left edge: Explorer • Git • SSH SFTP • OpenVSX   |   Cmd+P: Command Palette",
+                        zh: "左边缘右滑：Explorer • Git • SSH SFTP • OpenVSX   |   Cmd+P：命令面板",
+                        ja: "左端スワイプ：Explorer • Git • SSH SFTP • OpenVSX   |   Cmd+P：コマンドパレット",
+                        ko: "왼쪽 스와이프: Explorer • Git • SSH SFTP • OpenVSX   |   Cmd+P: 명령 팔레트",
+                        ru: "Свайп слева: Explorer • Git • SSH SFTP • OpenVSX   |   Cmd+P: Палитра команд",
+                        es: "Deslizar izq.: Explorer • Git • SSH SFTP • OpenVSX   |   Cmd+P: Paleta de comandos"
                     ))
                     .font(.system(size: 12))
                     .foregroundColor(Color(hex: palette.gutterForeground))
@@ -2702,110 +2557,6 @@ public struct MainIDEWorkspaceView: View {
         }
     }
 
-    private func currentDiagnosticsSummary() -> String {
-        intelligence.diagnostics.prefix(20).map {
-            "Line \($0.line) [\($0.severity == .error ? "ERROR" : "WARN")]: \($0.message)"
-        }.joined(separator: "\n")
-    }
-
-    private func currentGitDiffSummary() -> String {
-        gitService.changedFiles.prefix(20).map {
-            "\($0.statusBadge) \($0.relativePath) (+\($0.addedLines)/-\($0.removedLines))"
-        }.joined(separator: "\n")
-    }
-
-    private func agentExistingFileReader(_ relPath: String) -> String? {
-        guard WorkspaceManager.isSafeRelativeSyncPath(relPath) else { return nil }
-        let clean = relPath.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        let url = workspace.rootURL.appendingPathComponent(clean)
-        let rootCanon = WorkspaceManager.canonicalPath(workspace.rootURL)
-        let targetCanon = WorkspaceManager.canonicalPath(url)
-        guard targetCanon.hasPrefix(rootCanon + "/") else { return nil }
-        if let tab = workspace.openTabs.first(where: { $0.fileURL.standardizedFileURL == url.standardizedFileURL }) {
-            return tab.content
-        }
-        return try? String(contentsOf: url, encoding: .utf8)
-    }
-
-    private func fixDiagnosticWithAgent(_ diag: EditorDiagnostic) {
-        guard let active = workspace.activeTab else { return }
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            showRightAIPanel = true
-        }
-        let relPath = workspace.relativePath(for: active.fileURL)
-        let prompt = "/fix Hãy sửa lỗi sau tại dòng \(diag.line) trong file \(relPath): \"\(diag.message)\". Đề xuất bản sửa hoàn chỉnh bằng <file_edit>."
-        let diags = currentDiagnosticsSummary()
-        let gitDiff = currentGitDiffSummary()
-        Task {
-            await aiService.sendPrompt(
-                userPrompt: prompt,
-                workspaceTree: workspace.workspaceSummaryTree(),
-                activeFilePath: relPath,
-                activeFileContent: active.content,
-                selectedSnippet: workspace.selectedSnippetInActiveTab(),
-                lastConsoleOutput: runner.consoleOutput,
-                diagnosticsSummary: diags,
-                gitDiffSummary: gitDiff,
-                existingFileReader: { rel in
-                    agentExistingFileReader(rel)
-                }
-            )
-        }
-    }
-
-    private func fixRawErrorWithAgent(_ rawError: String) {
-        let active = workspace.activeTab
-        let relPath = active.map { workspace.relativePath(for: $0.fileURL) }
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            showRightAIPanel = true
-        }
-        let targetNote = relPath.map { "File hiện tại: \($0)\n" } ?? ""
-        let prompt = "/fix \(targetNote)Hãy phân tích lỗi bên dưới, tìm nguyên nhân gốc rễ và sửa hoàn chỉnh bằng <file_edit>:\n```\n\(rawError)\n```"
-        let diags = currentDiagnosticsSummary()
-        let gitDiff = currentGitDiffSummary()
-        Task {
-            await aiService.sendPrompt(
-                userPrompt: prompt,
-                workspaceTree: workspace.workspaceSummaryTree(),
-                activeFilePath: relPath,
-                activeFileContent: active?.content,
-                selectedSnippet: workspace.selectedSnippetInActiveTab(),
-                lastConsoleOutput: runner.consoleOutput,
-                diagnosticsSummary: diags,
-                gitDiffSummary: gitDiff,
-                existingFileReader: { rel in
-                    agentExistingFileReader(rel)
-                }
-            )
-        }
-    }
-
-    private func runSelectionAIAction(slashCommand: String, instruction: String) {
-        guard let active = workspace.activeTab else { return }
-        let relPath = workspace.relativePath(for: active.fileURL)
-        let snippet = workspace.selectedSnippetInActiveTab()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            showRightAIPanel = true
-        }
-        let prompt = "\(slashCommand) @selection (trong \(relPath))\n\(instruction)"
-        let diags = currentDiagnosticsSummary()
-        let gitDiff = currentGitDiffSummary()
-        Task {
-            await aiService.sendPrompt(
-                userPrompt: prompt,
-                workspaceTree: workspace.workspaceSummaryTree(),
-                activeFilePath: relPath,
-                activeFileContent: active.content,
-                selectedSnippet: snippet,
-                lastConsoleOutput: runner.consoleOutput,
-                diagnosticsSummary: diags,
-                gitDiffSummary: gitDiff,
-                existingFileReader: { rel in
-                    agentExistingFileReader(rel)
-                }
-            )
-        }
-    }
 
     private func isTheosBuildContext(activeTab: OpenTab) -> Bool {
         let ext = activeTab.fileURL.pathExtension.lowercased()
@@ -3072,9 +2823,6 @@ public struct MainIDEWorkspaceView: View {
             (preferences.tr("Gắn Terminal Linux VPS & Mở Dự Án SSH (0 Upload)", "Attach Linux VPS Terminal & Mount SSH Project"), "server.rack", {
                 showSSHQuickSheet = true
             }),
-            (preferences.tr("Đóng/mở Coding Agent Panel (Cmd+I)", "Toggle Coding Agent Panel (Cmd+I)"), "cpu", {
-                withAnimation { showRightAIPanel.toggle() }
-            }),
             (preferences.tr("Ngôn ngữ Giao diện & Thông tin Tác giả (\(IDEAuthorInfo.telegramHandle))", "Interface Language & Author Info (\(IDEAuthorInfo.telegramHandle))"), "globe", {
                 showSettingsSheet = true
             }),
@@ -3296,6 +3044,9 @@ private struct HeaderToolsMenuView: View, Equatable {
                 }
                 Button { onScaffoldStarter(.markdownDocs) } label: {
                     Label("Markdown + Mermaid Docs", systemImage: "doc.richtext")
+                }
+                Button { onScaffoldStarter(.languageKit) } label: {
+                    Label("Ngôn ngữ lập trình mới (NuLang)", systemImage: "text.book.closed")
                 }
             } label: {
                 Label(tr("Tạo Dự Án Mẫu (Starter Templates)", "Starter Templates", nil, nil, nil, nil, nil), systemImage: "rectangle.stack.badge.plus")

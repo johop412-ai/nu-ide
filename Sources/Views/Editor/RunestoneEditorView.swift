@@ -81,7 +81,6 @@ public struct RunestoneEditorView: UIViewRepresentable {
     public var onAcceptPrimaryCompletion: () -> Bool
     public var onTextChange: (String, NSRange) -> Void
     public var onSelectionChange: (NSRange) -> Void
-    public var onToggleAI: () -> Void
     public var onTriggerGoToLine: () -> Void
     public var onTriggerFindBar: (() -> Void)?
     public var onEditingChanged: ((Bool) -> Void)?
@@ -101,7 +100,6 @@ public struct RunestoneEditorView: UIViewRepresentable {
         onAcceptPrimaryCompletion: @escaping () -> Bool = { false },
         onTextChange: @escaping (String, NSRange) -> Void,
         onSelectionChange: @escaping (NSRange) -> Void,
-        onToggleAI: @escaping () -> Void,
         onTriggerGoToLine: @escaping () -> Void = {},
         onTriggerFindBar: (() -> Void)? = nil,
         onEditingChanged: ((Bool) -> Void)? = nil
@@ -120,7 +118,6 @@ public struct RunestoneEditorView: UIViewRepresentable {
         self.onAcceptPrimaryCompletion = onAcceptPrimaryCompletion
         self.onTextChange = onTextChange
         self.onSelectionChange = onSelectionChange
-        self.onToggleAI = onToggleAI
         self.onTriggerGoToLine = onTriggerGoToLine
         self.onTriggerFindBar = onTriggerFindBar
         self.onEditingChanged = onEditingChanged
@@ -163,9 +160,6 @@ public struct RunestoneEditorView: UIViewRepresentable {
         }
         codingBar.onAcceptPrimaryCompletion = { [weak coord] in
             coord?.parent.onAcceptPrimaryCompletion() ?? false
-        }
-        codingBar.onTriggerAI = { [weak coord] in
-            coord?.parent.onToggleAI()
         }
         codingBar.onTriggerFind = { [weak coord, weak textView] in
             if let customFind = coord?.parent.onTriggerFindBar {

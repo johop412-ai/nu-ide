@@ -68,15 +68,12 @@ public struct BottomConsolePreviewPanel: View {
     @ObservedObject var workspace: WorkspaceManager
     @ObservedObject var preferences: EditorPreferences
     @ObservedObject var intelligence: CodeIntelligenceService
-    @ObservedObject var aiService: AIAgentService
     @ObservedObject var gitService: GitService
     var xtoolService: XtoolBuildService? = nil
     var theosService: TheosBuildService? = nil
     var onJumpToLine: (Int) -> Void
-    var onFixDiagnosticWithAgent: (EditorDiagnostic) -> Void
     var onOpenDaemonManager: () -> Void
     var onOpenShareSheet: () -> Void = {}
-    var onFixRawErrorWithAgent: (String) -> Void = { _ in }
     var onOpenSSHQuickSheet: () -> Void = {}
     var onClose: () -> Void
 
@@ -97,15 +94,12 @@ public struct BottomConsolePreviewPanel: View {
         workspace: WorkspaceManager,
         preferences: EditorPreferences,
         intelligence: CodeIntelligenceService,
-        aiService: AIAgentService,
         gitService: GitService,
         xtoolService: XtoolBuildService? = nil,
         theosService: TheosBuildService? = nil,
         onJumpToLine: @escaping (Int) -> Void,
-        onFixDiagnosticWithAgent: @escaping (EditorDiagnostic) -> Void,
         onOpenDaemonManager: @escaping () -> Void = {},
         onOpenShareSheet: @escaping () -> Void = {},
-        onFixRawErrorWithAgent: @escaping (String) -> Void = { _ in },
         onOpenSSHQuickSheet: @escaping () -> Void = {},
         onClose: @escaping () -> Void
     ) {
@@ -118,15 +112,12 @@ public struct BottomConsolePreviewPanel: View {
         self.workspace = workspace
         self.preferences = preferences
         self.intelligence = intelligence
-        self.aiService = aiService
         self.gitService = gitService
         self.xtoolService = xtoolService
         self.theosService = theosService
         self.onJumpToLine = onJumpToLine
-        self.onFixDiagnosticWithAgent = onFixDiagnosticWithAgent
         self.onOpenDaemonManager = onOpenDaemonManager
         self.onOpenShareSheet = onOpenShareSheet
-        self.onFixRawErrorWithAgent = onFixRawErrorWithAgent
         self.onOpenSSHQuickSheet = onOpenSSHQuickSheet
         self.onClose = onClose
     }
@@ -413,7 +404,6 @@ public struct BottomConsolePreviewPanel: View {
                         daemonService: daemonService,
                         workspace: workspace,
                         preferences: preferences,
-                        aiService: aiService,
                         gitService: gitService,
                         xtoolService: xtoolService,
                         theosService: theosService,
@@ -527,21 +517,6 @@ public struct BottomConsolePreviewPanel: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
 
-                            Button {
-                                onFixDiagnosticWithAgent(diag)
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "cpu")
-                                        .font(.system(size: 10, weight: .semibold))
-                                    Text("Sửa")
-                                        .font(.system(size: 10.5, weight: .bold))
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(hex: palette.accent).opacity(0.2))
-                                .foregroundColor(Color(hex: palette.accent))
-                                .cornerRadius(6)
-                            }
                         }
                         .padding(8)
                         .background(Color(hex: palette.editorBackground))
@@ -577,21 +552,6 @@ public struct BottomConsolePreviewPanel: View {
                         .foregroundColor(Color(hex: palette.foreground))
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Button {
-                        onFixRawErrorWithAgent(runner.lastErrorSummary)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "cpu")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(preferences.tr("Sửa lỗi bằng AI Agent", "Fix Error with AI Agent"))
-                                .font(.system(size: 10.5, weight: .bold))
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Color(hex: palette.accent))
-                        .foregroundColor(.white)
-                        .cornerRadius(6)
-                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -681,28 +641,6 @@ public struct BottomConsolePreviewPanel: View {
                                 .font(.system(size: 10.5, weight: .bold))
                                 .foregroundColor(Color(hex: palette.accent))
                             Spacer()
-                            if webConsoleLogs.contains(where: { $0.level == "error" }) {
-                                Button {
-                                    let joinedErrors = webConsoleLogs
-                                        .filter { $0.level == "error" }
-                                        .suffix(5)
-                                        .map(\.message)
-                                        .joined(separator: "\n")
-                                    onFixRawErrorWithAgent("Web Console JS Error:\n\(joinedErrors)")
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "cpu")
-                                            .font(.system(size: 10, weight: .semibold))
-                                        Text(preferences.tr("Sửa lỗi JS (AI)", "Fix JS Error (AI)"))
-                                            .font(.system(size: 10, weight: .bold))
-                                    }
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Color.red.opacity(0.22))
-                                    .foregroundColor(.red)
-                                    .cornerRadius(5)
-                                }
-                            }
                             Button {
                                 webConsoleLogs.removeAll()
                             } label: {

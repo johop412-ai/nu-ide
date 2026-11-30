@@ -7,7 +7,6 @@ public final class ProCodingAccessoryBar: UIInputView {
     public var commentPrefixProvider: (() -> String)?
     public var languageProvider: (() -> CodeLanguage)?
     public var onAcceptPrimaryCompletion: (() -> Bool)?
-    public var onTriggerAI: (() -> Void)?
     public var onTriggerFind: (() -> Void)?
     public var onTriggerGoToLine: (() -> Void)?
     public var onAfterProgrammaticEdit: ((TextView) -> Void)?
@@ -111,7 +110,7 @@ public final class ProCodingAccessoryBar: UIInputView {
         hideKBButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hideKBButton)
 
-        // Row 2: AI / Tab / Flick Symbols / Duplicate Line / Delete Line / Find
+        // Row 2: Tab / Flick Symbols / Duplicate Line / Delete Line / Find
         let row2Scroll = UIScrollView()
         row2Scroll.translatesAutoresizingMaskIntoConstraints = false
         row2Scroll.showsHorizontalScrollIndicator = false
@@ -222,13 +221,7 @@ public final class ProCodingAccessoryBar: UIInputView {
             row1Stack.addArrangedSubview(v)
         }
 
-        // MARK: Populate Row 2 — AI, Tab, Flick Symbols, Line Ops, Find
-        let aiBtn = makeActionButton(title: nil, systemIcon: "cpu", accent: true) { [weak self] in
-            self?.feedback.impactOccurred()
-            self?.onTriggerAI?()
-        }
-        row2Stack.addArrangedSubview(aiBtn)
-
+        // MARK: Populate Row 2 — Tab, Flick Symbols, Line Ops, Find
         let tabBtn = makeActionButton(title: nil, systemIcon: "arrow.right.to.line", accent: false) { [weak self] in
             guard let self, let tv = self.targetTextView else { return }
             self.feedback.impactOccurred()

@@ -14,6 +14,7 @@ public enum ProjectStarterKind: String, CaseIterable, Identifiable {
     case cppCompetitive
     case pythonAutomation
     case markdownDocs
+    case languageKit
 
     public var id: String { rawValue }
 
@@ -23,8 +24,17 @@ public enum ProjectStarterKind: String, CaseIterable, Identifiable {
         case .cppCompetitive: return "CPPSolution"
         case .pythonAutomation: return "PyBotScript"
         case .markdownDocs: return "DocsMermaid"
+        case .languageKit: return "NuLang"
         }
     }
+}
+
+public enum ExplorerSortMode: String, CaseIterable, Identifiable {
+    case name
+    case type
+    case lastModified
+
+    public var id: String { rawValue }
 }
 
 public struct ClosedTabRecord: Equatable {
@@ -64,6 +74,14 @@ public final class WorkspaceManager: ObservableObject {
     @Published public var searchQuery: String = ""
     @Published public var searchResults: [(url: URL, line: Int, preview: String)] = []
     @Published public private(set) var fileStatuses: [String: WorkspaceFileDiffStatus] = [:]
+    @Published public var explorerSortMode: ExplorerSortMode = ExplorerSortMode(
+        rawValue: UserDefaults.standard.string(forKey: "nuide.explorerSortMode") ?? ""
+    ) ?? .name {
+        didSet {
+            UserDefaults.standard.set(explorerSortMode.rawValue, forKey: "nuide.explorerSortMode")
+            reloadTree()
+        }
+    }
 
     public var canReopenClosedTab: Bool { !recentlyClosedTabs.isEmpty }
 
@@ -324,14 +342,13 @@ public final class WorkspaceManager: ObservableObject {
         let readmeSample = """
         # 3012 Mobile IDE Workspace
 
-        Chào mừng bạn đến với **3012** — AI-Native Mobile IDE trên iOS.
+        Chào mừng bạn đến với **3012** — Native Mobile IDE trên iOS.
 
         ## Kiến trúc thực thi nhanh
         ```mermaid
         flowchart LR
             Editor["3012 Code Editor"] --> Live["Live Server :5500"]
             Editor --> Runner["Zero-Config Runner / SSH VPS"]
-            Editor --> Agent["Coding Agent + Diff Review"]
         ```
 
         - Bấm biểu tượng **Preview** trên thanh công cụ khi mở file `.md` để xem trực tiếp tài liệu và sơ đồ Mermaid.
@@ -355,7 +372,7 @@ public final class WorkspaceManager: ObservableObject {
         let fm = FileManager.default
         let items = (try? fm.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey],
             options: []
         )) ?? []
 
@@ -398,8 +415,33 @@ public final class WorkspaceManager: ObservableObject {
             }
         }
 
+        func modificationDate(of url: URL) -> Date {
+            if let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
+               let date = values.contentModificationDate {
+                return date
+            }
+            return .distantPast
+        }
+
         dirs.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        files.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        switch explorerSortMode {
+        case .name:
+            files.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        case .type:
+            files.sort { a, b in
+                let extA = a.url.pathExtension.lowercased()
+                let extB = b.url.pathExtension.lowercased()
+                if extA != extB { return extA < extB }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+        case .lastModified:
+            files.sort { a, b in
+                let dateA = modificationDate(of: a.url)
+                let dateB = modificationDate(of: b.url)
+                if dateA != dateB { return dateA > dateB }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+        }
         return dirs + files
     }
 
@@ -745,7 +787,7 @@ public final class WorkspaceManager: ObservableObject {
         if let existing = openTabs.first(where: { $0.fileURL.standardizedFileURL == targetURL.standardizedFileURL })?.content
             ?? (try? String(contentsOf: targetURL, encoding: .utf8)),
            existing != newContent {
-            FileTimelineAndArchiveService.shared.recordSnapshot(for: targetURL, content: existing, label: "AI Agent")
+            FileTimelineAndArchiveService.shared.recordSnapshot(for: targetURL, content: existing, label: "Programmatic Edit")
         }
         try? newContent.write(to: targetURL, atomically: true, encoding: .utf8)
         syncFileChangeBackToExternalMirror(localFileURL: targetURL, content: newContent)
@@ -1040,6 +1082,237 @@ public final class WorkspaceManager: ObservableObject {
         } catch {}
     }
 
+    // MARK: - Duplicate & Move (Explorer file organization)
+
+    /// Picks a non-conflicting destination URL for `source` inside `folder`.
+    /// Duplicates use "name copy", "name copy 2", ... ; moves keep the name and
+    /// fall back to "name 2", "name 3", ... only when the name is already taken.
+    private func collisionSafeDestination(for source: URL, in folder: URL, isDuplicate: Bool) -> URL {
+        let fm = FileManager.default
+        let isDir = (try? source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+        let ext = source.pathExtension
+        let base = isDir ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent
+        func candidate(_ stem: String) -> URL {
+            if isDir || ext.isEmpty {
+                return folder.appendingPathComponent(stem, isDirectory: isDir)
+            }
+            return folder.appendingPathComponent(stem).appendingPathExtension(ext)
+        }
+        var attempt = isDuplicate ? "\(base) copy" : base
+        var dest = candidate(attempt)
+        var counter = 2
+        while fm.fileExists(atPath: dest.path) {
+            attempt = isDuplicate ? "\(base) copy \(counter)" : "\(base) \(counter)"
+            dest = candidate(attempt)
+            counter += 1
+        }
+        return dest
+    }
+
+    /// Copies a file or folder next to the original ("name copy", "name copy 2", ...),
+    /// then refreshes the tree the same way renameItem does.
+    @discardableResult
+    public func duplicateItem(at url: URL) -> URL? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return nil }
+        let dest = collisionSafeDestination(for: url, in: url.deletingLastPathComponent(), isDuplicate: true)
+        do {
+            try fm.copyItem(at: url, to: dest)
+        } catch {
+            return nil
+        }
+        if let externalRoot = externalMirroredFolderURL,
+           let srcRel = relativePathIfInsideRoot(url),
+           let dstRel = relativePathIfInsideRoot(dest) {
+            try? fm.copyItem(
+                at: externalRoot.appendingPathComponent(srcRel),
+                to: externalRoot.appendingPathComponent(dstRel)
+            )
+        }
+        reloadTree()
+        onFileSavedOrChanged?()
+        return dest
+    }
+
+    /// Moves a file or folder into another folder of the same workspace.
+    /// Collision-safe (never overwrites), refuses to move a folder into itself or
+    /// its own subfolder, and remaps open tabs / recently closed tabs / baselines
+    /// exactly like renameItem(at:to:) does.
+    public func moveItem(at url: URL, to destinationFolder: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return }
+        let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+        let srcCanonical = canonicalPath(url)
+        let folderCanonical = canonicalPath(destinationFolder)
+        let rootCanonical = canonicalPath(rootURL)
+        // Destination must be the workspace root or a folder inside it, and the item must live inside the workspace.
+        guard srcCanonical.hasPrefix(rootCanonical + "/") else { return }
+        guard folderCanonical == rootCanonical || folderCanonical.hasPrefix(rootCanonical + "/") else { return }
+        // Refuse moving an item into itself, a folder into its own subfolder, or a no-op move to the same folder.
+        if folderCanonical == srcCanonical { return }
+        if isDir && folderCanonical.hasPrefix(srcCanonical + "/") { return }
+        if canonicalPath(url.deletingLastPathComponent()) == folderCanonical { return }
+
+        let dest = collisionSafeDestination(for: url, in: destinationFolder, isDuplicate: false)
+        let oldStd = url.standardizedFileURL.path
+        let oldPrefix = oldStd + "/"
+        let oldRel = relativePath(for: url)
+        let newRel = relativePath(for: dest)
+        let insideOldBeforeMove = relativePathIfInsideRoot(url)
+
+        do {
+            try fm.moveItem(at: url, to: dest)
+            if isDir {
+                let oldBaselinePrefix = oldRel + "/"
+                let matchingBaseKeys = baselineSnapshots.keys.filter { $0 == oldRel || $0.hasPrefix(oldBaselinePrefix) }
+                for k in matchingBaseKeys {
+                    if let val = baselineSnapshots.removeValue(forKey: k) {
+                        let suffix = String(k.dropFirst(oldRel.count))
+                        baselineSnapshots[newRel + suffix] = val
+                    }
+                }
+                if !matchingBaseKeys.isEmpty { saveBaselineMeta() }
+
+                let matchingGhostKeys = deletedGhostContents.keys.filter { $0 == oldRel || $0.hasPrefix(oldBaselinePrefix) }
+                for k in matchingGhostKeys {
+                    if let val = deletedGhostContents.removeValue(forKey: k) {
+                        let suffix = String(k.dropFirst(oldRel.count))
+                        deletedGhostContents[newRel + suffix] = val
+                    }
+                }
+                if !matchingGhostKeys.isEmpty { saveDeletedGhostsMeta() }
+
+                let oldActiveID = activeTabID
+                for idx in openTabs.indices {
+                    let tPath = openTabs[idx].fileURL.standardizedFileURL.path
+                    if tPath == oldStd || tPath.hasPrefix(oldPrefix) {
+                        let tail = String(tPath.dropFirst(oldStd.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        let newTabURL = tail.isEmpty ? dest : dest.appendingPathComponent(tail)
+                        let oldTab = openTabs[idx]
+                        var replacement = OpenTab(
+                            fileURL: newTabURL,
+                            content: oldTab.content,
+                            languageOverride: oldTab.languageOverride,
+                            isPinned: oldTab.isPinned
+                        )
+                        replacement.savedContent = oldTab.savedContent
+                        replacement.selectedRangeLocation = oldTab.selectedRangeLocation
+                        replacement.selectedRangeLength = oldTab.selectedRangeLength
+                        openTabs[idx] = replacement
+                        if oldActiveID == oldTab.id {
+                            activeTabID = replacement.id
+                        }
+                    }
+                }
+                for idx in recentlyClosedTabs.indices {
+                    let rPath = recentlyClosedTabs[idx].fileURL.standardizedFileURL.path
+                    if rPath == oldStd || rPath.hasPrefix(oldPrefix) {
+                        let tail = String(rPath.dropFirst(oldStd.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        let newRecURL = tail.isEmpty ? dest : dest.appendingPathComponent(tail)
+                        let oldRec = recentlyClosedTabs[idx]
+                        recentlyClosedTabs[idx] = ClosedTabRecord(
+                            fileURL: newRecURL,
+                            content: oldRec.content,
+                            languageOverride: oldRec.languageOverride,
+                            isPinned: oldRec.isPinned,
+                            selectedRangeLocation: oldRec.selectedRangeLocation
+                        )
+                    }
+                }
+            } else {
+                if let baseVal = baselineSnapshots.removeValue(forKey: oldRel) {
+                    baselineSnapshots[newRel] = baseVal
+                    saveBaselineMeta()
+                }
+                if let ghostVal = deletedGhostContents.removeValue(forKey: oldRel) {
+                    deletedGhostContents[newRel] = ghostVal
+                    saveDeletedGhostsMeta()
+                }
+                if let entry = externalSingleFileURLs.removeValue(forKey: oldStd) {
+                    externalSingleFileURLs[dest.standardizedFileURL.path] = entry
+                }
+                if let idx = openTabs.firstIndex(where: { $0.fileURL.standardizedFileURL == url.standardizedFileURL }) {
+                    let oldTab = openTabs[idx]
+                    let wasActive = (activeTabID == oldTab.id)
+                    openTabs.remove(at: idx)
+                    var updated = OpenTab(
+                        fileURL: dest,
+                        content: oldTab.content,
+                        languageOverride: oldTab.languageOverride,
+                        isPinned: oldTab.isPinned
+                    )
+                    updated.savedContent = oldTab.savedContent
+                    updated.selectedRangeLocation = oldTab.selectedRangeLocation
+                    updated.selectedRangeLength = oldTab.selectedRangeLength
+                    openTabs.insert(updated, at: idx)
+                    if wasActive { activeTabID = updated.id }
+                }
+                for idx in recentlyClosedTabs.indices where recentlyClosedTabs[idx].fileURL.standardizedFileURL == url.standardizedFileURL {
+                    let oldRec = recentlyClosedTabs[idx]
+                    recentlyClosedTabs[idx] = ClosedTabRecord(
+                        fileURL: dest,
+                        content: oldRec.content,
+                        languageOverride: oldRec.languageOverride,
+                        isPinned: oldRec.isPinned,
+                        selectedRangeLocation: oldRec.selectedRangeLocation
+                    )
+                }
+            }
+
+            if let externalRoot = externalMirroredFolderURL, !oldRel.isEmpty, !newRel.isEmpty {
+                let extSrc = externalRoot.appendingPathComponent(oldRel)
+                let extDst = externalRoot.appendingPathComponent(newRel)
+                try? FileManager.default.moveItem(at: extSrc, to: extDst)
+            }
+
+            reloadTree()
+            onFileSavedOrChanged?()
+            if !suppressOutboundSyncEvents,
+               let insideOld = insideOldBeforeMove ?? (oldRel.isEmpty ? nil : oldRel),
+               let insideNew = relativePathIfInsideRoot(dest) ?? (newRel.isEmpty ? nil : newRel) {
+                onWorkspaceMutation?(.renameItem(oldRelativePath: insideOld, newRelativePath: insideNew, isDirectory: isDir))
+            }
+        } catch {}
+    }
+
+    /// All folders in the current workspace (depth-first), used by the Explorer "Move to..." picker.
+    public func allFolderURLs() -> [URL] {
+        var result: [URL] = []
+        func walk(_ nodes: [FileNode]) {
+            for node in nodes where node.isDirectory {
+                result.append(node.url)
+                if let children = node.children {
+                    walk(children)
+                }
+            }
+        }
+        walk(fileTree)
+        return result
+    }
+
+    /// Creates a new project workspace containing the NuLang "build your own
+    /// programming language" starter kit (see LanguageKitTemplate).
+    public func createLanguageKitProject(named rawName: String) {
+        let clean = rawName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: "\\", with: "-")
+        let forbidden: Set<String> = ["", ".", "..", "_ExternalFolders", "Inbox", "_RemoteVPS"]
+        let folderName = forbidden.contains(clean) ? "NuLang_\(Int(Date().timeIntervalSince1970) % 10000)" : clean
+        let target = documentsDirectory.appendingPathComponent(folderName, isDirectory: true)
+        try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        let files: [String: String] = [
+            "language.json": LanguageKitTemplate.languageJSON,
+            "hello.nul": LanguageKitTemplate.helloProgram,
+            "interpreter.py": LanguageKitTemplate.interpreterPython,
+            "README.md": LanguageKitTemplate.readmeMarkdown
+        ]
+        for (rel, body) in files {
+            try? body.write(to: target.appendingPathComponent(rel), atomically: true, encoding: .utf8)
+        }
+        switchWorkspaceFolder(to: target)
+    }
+
     private func stableShortHash(_ input: String) -> String {
         var hash: UInt64 = 14695981039346656037
         for b in input.utf8 {
@@ -1296,7 +1569,7 @@ public final class WorkspaceManager: ObservableObject {
         }
 
         // External standalone file (or Inbox copy) from Files.app / iCloud Drive / Downloads:
-        // Copy into active workspace so Live Server, 1-Tap Run, Terminal & AI Agent work immediately,
+        // Copy into active workspace so Live Server, 1-Tap Run & Terminal work immediately,
         // and retain security scope (when not temporary) so edits sync back to the original external file on save.
         let dest = rootURL.appendingPathComponent(externalURL.lastPathComponent)
         if canonicalPath(externalURL) == canonicalPath(dest) {
@@ -2077,6 +2350,13 @@ public final class WorkspaceManager: ObservableObject {
                 ```
                 """,
                 "NOTES.md": "# Ghi chú nhanh\n\n- Bấm nút Preview khi đang mở `.md` để render đầy đủ Markdown & Mermaid.\n"
+            ]
+        case .languageKit:
+            files = [
+                "language.json": LanguageKitTemplate.languageJSON,
+                "hello.nul": LanguageKitTemplate.helloProgram,
+                "interpreter.py": LanguageKitTemplate.interpreterPython,
+                "README.md": LanguageKitTemplate.readmeMarkdown
             ]
         }
 

@@ -66,6 +66,8 @@ public struct LeftExplorerDrawer: View {
     @State private var renameTargetURL: URL?
     @State private var showRenameAlert: Bool = false
     @State private var renameText: String = ""
+    @State private var moveTargetURL: URL?
+    @State private var showMovePicker: Bool = false
     @State private var exportedZipURL: URL? = nil
 
     // Search & Replace UI state
@@ -230,8 +232,68 @@ public struct LeftExplorerDrawer: View {
             } label: {
                 Label("Markdown + Mermaid Docs", systemImage: "doc.richtext")
             }
+            Button {
+                _ = workspace.scaffoldStarterTemplate(kind: .languageKit)
+                liveServer.updateRootDirectory(workspace.rootURL)
+            } label: {
+                Label("Ngôn ngữ lập trình mới (NuLang)", systemImage: "text.book.closed")
+            }
         } label: {
             Label(preferences.tr("Tạo từ Mẫu (Starter Templates)", "Starter Templates"), systemImage: "rectangle.stack.badge.plus")
+        }
+    }
+
+    private func sortModeTitle(_ mode: ExplorerSortMode) -> String {
+        switch mode {
+        case .name: return preferences.tr("Tên (A-Z)", "Name (A-Z)")
+        case .type: return preferences.tr("Loại file", "File type")
+        case .lastModified: return preferences.tr("Mới sửa gần nhất", "Recently modified")
+        }
+    }
+
+    private func sortModeIcon(_ mode: ExplorerSortMode) -> String {
+        switch mode {
+        case .name: return "textformat.abc"
+        case .type: return "doc.text"
+        case .lastModified: return "clock"
+        }
+    }
+
+    @ViewBuilder
+    private func moveDestinationPickerSheet() -> some View {
+        CompatibleNavigationContainer {
+            Form {
+                if let source = moveTargetURL {
+                    Section(preferences.tr("Di chuyển", "Move") + ": " + source.lastPathComponent) {
+                        Button {
+                            workspace.moveItem(at: source, to: workspace.rootURL)
+                            showMovePicker = false
+                            moveTargetURL = nil
+                        } label: {
+                            Label(preferences.tr("Thư mục gốc của workspace", "Workspace root"), systemImage: "folder")
+                        }
+                        ForEach(workspace.allFolderURLs(), id: \.self) { folder in
+                            Button {
+                                workspace.moveItem(at: source, to: folder)
+                                showMovePicker = false
+                                moveTargetURL = nil
+                            } label: {
+                                Label(workspace.relativePath(for: folder), systemImage: "folder")
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(preferences.tr("Di chuyển tới…", "Move to…"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(preferences.tr("Hủy", "Cancel")) {
+                        showMovePicker = false
+                        moveTargetURL = nil
+                    }
+                }
+            }
         }
     }
 
@@ -534,6 +596,9 @@ public struct LeftExplorerDrawer: View {
                     cachedSSHPublicKey = KeychainVault.generateOrLoadDeviceEd25519Key().publicKeyAuthorizedLine
                 }
         }
+        .sheet(isPresented: $showMovePicker) {
+            moveDestinationPickerSheet()
+        }
     }
 
     // MARK: - 1. Explorer Section
@@ -642,6 +707,21 @@ public struct LeftExplorerDrawer: View {
                     workspace.refreshAvailableWorkspaces()
                 } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11.5)).foregroundColor(Color(hex: palette.gutterForeground))
+                }
+                Menu {
+                    ForEach(ExplorerSortMode.allCases) { mode in
+                        Button {
+                            workspace.explorerSortMode = mode
+                        } label: {
+                            if workspace.explorerSortMode == mode {
+                                Label(sortModeTitle(mode), systemImage: "checkmark")
+                            } else {
+                                Label(sortModeTitle(mode), systemImage: sortModeIcon(mode))
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down").font(.system(size: 11.5)).foregroundColor(Color(hex: palette.gutterForeground))
                 }
             }
             .padding(.horizontal, 10)
@@ -828,6 +908,13 @@ public struct LeftExplorerDrawer: View {
                                 renameText = url.lastPathComponent
                                 renameTargetURL = url
                                 showRenameAlert = true
+                            },
+                            onDuplicate: { url in
+                                workspace.duplicateItem(at: url)
+                            },
+                            onMove: { url in
+                                moveTargetURL = url
+                                showMovePicker = true
                             },
                             onDelete: { url in
                                 workspace.deleteItem(at: url)
@@ -1900,6 +1987,8 @@ private struct FileNodeRow: View {
     let onNewFileInDir: (URL) -> Void
     let onNewFolderInDir: (URL) -> Void
     let onRename: (URL) -> Void
+    let onDuplicate: (URL) -> Void
+    let onMove: (URL) -> Void
     let onDelete: (URL) -> Void
     let onRestoreDeleted: (URL) -> Void
     let onDismissDeleted: (URL) -> Void
@@ -2001,6 +2090,8 @@ private struct FileNodeRow: View {
                         Button { onExtractZip(node.url) } label: { Label("Giải nén .zip tại đây", systemImage: "archivebox.fill") }
                     }
                     Button { onRename(node.url) } label: { Label("Đổi tên", systemImage: "pencil") }
+                    Button { onDuplicate(node.url) } label: { Label("Nhân bản", systemImage: "doc.on.doc") }
+                    Button { onMove(node.url) } label: { Label("Di chuyển tới…", systemImage: "arrow.swap") }
                     Button(role: .destructive) { onDelete(node.url) } label: { Label("Xóa", systemImage: "trash") }
                 }
             }
@@ -2018,6 +2109,8 @@ private struct FileNodeRow: View {
                         onNewFileInDir: onNewFileInDir,
                         onNewFolderInDir: onNewFolderInDir,
                         onRename: onRename,
+                        onDuplicate: onDuplicate,
+                        onMove: onMove,
                         onDelete: onDelete,
                         onRestoreDeleted: onRestoreDeleted,
                         onDismissDeleted: onDismissDeleted
