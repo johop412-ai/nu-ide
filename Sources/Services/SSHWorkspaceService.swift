@@ -1226,3 +1226,153 @@ private final class PortForwardOnceFlag: @unchecked Sendable {
         return true
     }
 }
+
+// MARK: - One-Tap Deploy Workspace to VPS
+public extension SSHWorkspaceService {
+
+    /// Folder/file names skipped while uploading a workspace for deployment:
+    /// VCS internals, app meta, virtualenvs, caches and dependency folders.
+    private static var deploySkippedEntries: Set<String> {
+        [
+            ".git", ".3012", ".3012meta", ".ExternalMirror",
+            ".3012git.json", ".3012baseline.json", ".3012deleted.json",
+            ".DS_Store", "__MACOSX", "__pycache__",
+            "venv", ".venv", "node_modules", ".build", "DerivedData"
+        ]
+    }
+
+    /// Sanitizes a workspace folder name for use as a remote directory name:
+    /// only [A-Za-z0-9._-] survive, every other character becomes "-".
+    /// This keeps the name safe to embed in shell commands (no injection
+    /// through spaces, quotes or shell metacharacters in folder names).
+    static func deploySafeFolderName(_ raw: String) -> String {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+        var out = ""
+        for scalar in raw.unicodeScalars {
+            out.append(allowed.contains(scalar) ? Character(scalar) : "-")
+        }
+        let trimmed = out.trimmingCharacters(in: CharacterSet(charactersIn: "-."))
+        return trimmed.isEmpty ? "project" : trimmed
+    }
+
+    /// One-tap "Deploy to VPS & Run":
+    /// 1. Uploads every file of the local workspace folder (minus
+    ///    `deploySkippedEntries` and files over 10 MB) to
+    ///    `~/nuide-deploy/<safe-workspace-name>/` via SFTP
+    ///    (`ensureRemoteDirectoryExists` + `uploadDataViaSFTP`).
+    /// 2. If the workspace root has a Python entry point (first existing of
+    ///    bot.py, main.py, app.py, index.py), installs requirements when a
+    ///    requirements.txt exists, kills any previous instance of that entry
+    ///    and restarts it with nohup, then returns the tail of
+    ///    nuide-deploy.log. Without an entry point the upload still happens
+    ///    and the result says so honestly.
+    ///
+    /// Returns a human-readable Vietnamese result summary for display.
+    func deployWorkspaceToVPS(workspaceRoot: URL, workspaceName: String) async -> String {
+        guard isConnected else {
+            return "Chưa kết nối SSH tới VPS. Hãy kết nối SSH trước rồi thử lại."
+        }
+        let safeName = Self.deploySafeFolderName(workspaceName)
+
+        // SFTP needs absolute paths, so resolve the remote home directory.
+        let homeProbe = await executeCommandOnVPS("printf '%s' \"$HOME\"")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let remoteHome: String
+        if homeProbe.hasPrefix("/") {
+            remoteHome = homeProbe
+        } else if let user = connectedProfile?.username, !user.isEmpty {
+            remoteHome = (user == "root") ? "/root" : "/home/\(user)"
+        } else {
+            remoteHome = "/root"
+        }
+        let remoteDir = "\(remoteHome)/nuide-deploy/\(safeName)"
+
+        // Collect deployable files (relative paths) from the local folder.
+        let fm = FileManager.default
+        let rootCanon = WorkspaceManager.canonicalPath(workspaceRoot)
+        let rootPrefix = rootCanon == "/" ? "/" : rootCanon + "/"
+        var relPaths: [String] = []
+        var skippedLarge = 0
+        if let enumerator = fm.enumerator(
+            at: workspaceRoot,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: []
+        ) {
+            for case let fileURL as URL in enumerator {
+                let vals = try? fileURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
+                let name = fileURL.lastPathComponent
+                if Self.deploySkippedEntries.contains(name) {
+                    if vals?.isDirectory == true { enumerator.skipDescendants() }
+                    continue
+                }
+                if vals?.isSymbolicLink == true || vals?.isDirectory == true { continue }
+                if let size = vals?.fileSize, size > 10 * 1024 * 1024 {
+                    skippedLarge += 1
+                    continue
+                }
+                let fileCanon = WorkspaceManager.canonicalPath(fileURL)
+                guard fileCanon.hasPrefix(rootPrefix) else { continue }
+                let rel = String(fileCanon.dropFirst(rootPrefix.count))
+                if WorkspaceManager.isSafeRelativeSyncPath(rel) {
+                    relPaths.append(rel)
+                }
+            }
+        }
+        relPaths.sort()
+        guard !relPaths.isEmpty else {
+            return "Thư mục project trống — không có file nào để đẩy lên VPS."
+        }
+
+        // Upload file-by-file over SFTP, creating remote folders as needed.
+        // Errors are counted per file so one bad file cannot abort the rest.
+        var uploaded = 0
+        var failed = 0
+        var firstErrorMessage = ""
+        try? await ensureRemoteDirectoryExists(remoteDir)
+        for rel in relPaths {
+            do {
+                let localURL = workspaceRoot.appendingPathComponent(rel)
+                let remotePath = "\(remoteDir)/\(rel)"
+                let parentDir = (remotePath as NSString).deletingLastPathComponent
+                try await ensureRemoteDirectoryExists(parentDir)
+                let data = try Data(contentsOf: localURL)
+                try await uploadDataViaSFTP(data: data, remotePath: remotePath)
+                uploaded += 1
+            } catch {
+                failed += 1
+                if firstErrorMessage.isEmpty {
+                    firstErrorMessage = error.localizedDescription
+                }
+            }
+        }
+        guard uploaded > 0 else {
+            statusMessage = "Lỗi deploy SFTP: \(firstErrorMessage)"
+            return "Đẩy file lên VPS thất bại: \(firstErrorMessage). Kiểm tra kết nối SSH rồi thử lại."
+        }
+
+        var summary = "Đã đẩy \(uploaded) file lên VPS: \(remoteDir)"
+        if failed > 0 {
+            summary += " (\(failed) file lỗi)"
+        }
+        if skippedLarge > 0 {
+            summary += " (bỏ qua \(skippedLarge) file >10MB)"
+        }
+
+        // Find the Python entry point in the workspace root.
+        let entryCandidates = ["bot.py", "main.py", "app.py", "index.py"]
+        guard let entry = entryCandidates.first(where: { relPaths.contains($0) }) else {
+            return summary + "\nKhông tìm thấy file chạy (bot.py/main.py/app.py) ở thư mục gốc — đã upload xong nhưng chưa chạy gì. Hãy đặt file chính của bot là bot.py hoặc main.py rồi deploy lại."
+        }
+
+        let quotedDir = Self.shellQuote(remoteDir)
+        let quotedEntry = Self.shellQuote(entry)
+        let command = "cd \(quotedDir) && (test -f requirements.txt && pip3 install -r requirements.txt || true) && (pkill -f \(quotedEntry) || true) && nohup python3 \(quotedEntry) > nuide-deploy.log 2>&1 & sleep 2 && tail -n 20 nuide-deploy.log"
+        let output = await executeCommandOnVPS(command)
+        let tail = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        statusMessage = "Đã deploy + chạy \(entry) trên VPS"
+        if tail.isEmpty || tail == "Chưa kết nối SSH tới VPS." {
+            return summary + "\nĐã khởi động \(entry) trên VPS (log trống sau 2 giây)."
+        }
+        return summary + "\nĐã khởi động \(entry). Log gần nhất:\n\(tail)"
+    }
+}

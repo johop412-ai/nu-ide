@@ -111,6 +111,9 @@ public struct MainIDEWorkspaceView: View {
     @State private var currentFindMatchIndex: Int = 0
     @State private var showGoToLineAlert: Bool = false
     @State private var goToLineInput: String = ""
+    @State private var showActionResultAlert: Bool = false
+    @State private var actionResultTitle: String = ""
+    @State private var actionResultMessage: String = ""
 
     // Resizable Split View States (Editor/Markdown Split, Bottom Panel Height)
     @State private var editorSplitRatio: CGFloat = 0.50
@@ -609,6 +612,73 @@ public struct MainIDEWorkspaceView: View {
                 goToLineInput = ""
             }
         )
+        .alert(actionResultTitle, isPresented: $showActionResultAlert) {
+            Button(preferences.tr("Đóng", "Close"), role: .cancel) {}
+        } message: {
+            Text(actionResultMessage)
+        }
+    }
+
+    // MARK: - One-Tap Git Commit + Push & Deploy to VPS (Header Tools Menu)
+
+    private func presentActionResult(title: String, message: String) {
+        actionResultTitle = title
+        actionResultMessage = message
+        showActionResultAlert = true
+    }
+
+    private func runCommitAndPush() {
+        workspace.saveAllTabs()
+        let root = workspace.rootURL
+        let folderName = workspace.workspaceDisplayName
+        Task {
+            await gitService.refreshStatus(workspaceRoot: root, sshService: sshService)
+            let changedCount = gitService.changedFiles.count
+            let autoMessage = changedCount > 0
+                ? "Update: \(folderName) — \(changedCount) changed files"
+                : "Update: \(folderName)"
+            let result = await gitService.commitAllAndPush(
+                message: autoMessage,
+                workspaceRoot: root,
+                sshService: sshService,
+                githubToken: githubAuth.activeToken
+            )
+            if result.outcome == .committedAndPushed || result.outcome == .committedNoRemote {
+                workspace.resetDiffBaselineToCurrentDisk(with: gitService.commits.first?.snapshotFiles)
+            }
+            presentActionResult(
+                title: preferences.tr("Commit + Push", "Commit + Push"),
+                message: result.message
+            )
+        }
+    }
+
+    private func runDeployToVPS() {
+        let title = preferences.tr("Đẩy lên VPS & Chạy", "Deploy to VPS & Run")
+        guard sshService.isConnected else {
+            presentActionResult(
+                title: title,
+                message: preferences.tr(
+                    "Chưa kết nối SSH tới VPS. Hãy mở panel SSH/SFTP (trong ngăn Explorer) hoặc SSH Quick Terminal để kết nối VPS trước, rồi bấm lại \"Đẩy lên VPS & Chạy\".",
+                    "Not connected to a VPS over SSH yet. Open the SSH/SFTP panel (in the Explorer drawer) or the SSH Quick Terminal and connect to your VPS first, then tap \"Deploy to VPS & Run\" again."
+                )
+            )
+            return
+        }
+        workspace.saveAllTabs()
+        let root = workspace.rootURL
+        let folderName = workspace.workspaceDisplayName
+        presentActionResult(
+            title: title,
+            message: preferences.tr(
+                "Đang đẩy project \"\(folderName)\" lên VPS và khởi động... Quá trình này có thể mất một lúc, kết quả sẽ hiện ở thông báo tiếp theo.",
+                "Uploading project \"\(folderName)\" to the VPS and starting it... This can take a while; the result will appear in a follow-up alert."
+            )
+        )
+        Task {
+            let result = await sshService.deployWorkspaceToVPS(workspaceRoot: root, workspaceName: folderName)
+            presentActionResult(title: title, message: result)
+        }
     }
 
     // MARK: - Central Editor + Floating Live Autocomplete + Markdown/Mermaid View
@@ -1714,6 +1784,8 @@ public struct MainIDEWorkspaceView: View {
                     _ = workspace.scaffoldStarterTemplate(kind: kind)
                     liveServer.updateRootDirectory(workspace.rootURL)
                 },
+                onCommitAndPush: { runCommitAndPush() },
+                onDeployToVPS: { runDeployToVPS() },
                 onOpenDaemonManager: { showDaemonManagerSheet = true },
                 onOpenTheos: { showTheosBuilderSheet = true },
                 onOpenXtool: { showXtoolBuilderSheet = true },
@@ -2895,6 +2967,8 @@ private struct HeaderToolsMenuView: View, Equatable {
     let onOpenGitHub: () -> Void
     let onOpenPowerTools: () -> Void
     let onScaffoldStarter: (ProjectStarterKind) -> Void
+    let onCommitAndPush: () -> Void
+    let onDeployToVPS: () -> Void
     let onOpenDaemonManager: () -> Void
     let onOpenTheos: () -> Void
     let onOpenXtool: () -> Void
@@ -3028,6 +3102,14 @@ private struct HeaderToolsMenuView: View, Equatable {
                 )
             }
 
+            Button(action: onCommitAndPush) {
+                Label(tr("Commit + Push", "Commit + Push", nil, nil, nil, nil, nil), systemImage: "arrow.up.circle")
+            }
+
+            Button(action: onDeployToVPS) {
+                Label(tr("Đẩy lên VPS & Chạy", "Deploy to VPS & Run", nil, nil, nil, nil, nil), systemImage: "server.rack")
+            }
+
             Button(action: onOpenPowerTools) {
                 Label(tr("Bộ Công Cụ Developer (CP Judge / API / .env / Color)...", "Developer Power Tools (CP Judge / API / .env / Color)...", nil, nil, nil, nil, nil), systemImage: "wrench.and.screwdriver.fill")
             }
@@ -3047,6 +3129,9 @@ private struct HeaderToolsMenuView: View, Equatable {
                 }
                 Button { onScaffoldStarter(.languageKit) } label: {
                     Label("Ngôn ngữ lập trình mới (NuLang)", systemImage: "text.book.closed")
+                }
+                Button { onScaffoldStarter(.discordBot) } label: {
+                    Label("Discord Bot Python", systemImage: "bubble.left.and.bubble.right")
                 }
             } label: {
                 Label(tr("Tạo Dự Án Mẫu (Starter Templates)", "Starter Templates", nil, nil, nil, nil, nil), systemImage: "rectangle.stack.badge.plus")

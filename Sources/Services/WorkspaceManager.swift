@@ -15,6 +15,7 @@ public enum ProjectStarterKind: String, CaseIterable, Identifiable {
     case pythonAutomation
     case markdownDocs
     case languageKit
+    case discordBot
 
     public var id: String { rawValue }
 
@@ -25,6 +26,7 @@ public enum ProjectStarterKind: String, CaseIterable, Identifiable {
         case .pythonAutomation: return "PyBotScript"
         case .markdownDocs: return "DocsMermaid"
         case .languageKit: return "NuLang"
+        case .discordBot: return "DiscordBot"
         }
     }
 }
@@ -2357,6 +2359,14 @@ public final class WorkspaceManager: ObservableObject {
                 "hello.nul": LanguageKitTemplate.helloProgram,
                 "interpreter.py": LanguageKitTemplate.interpreterPython,
                 "README.md": LanguageKitTemplate.readmeMarkdown
+            ]
+        case .discordBot:
+            files = [
+                "bot.py": DiscordBotTemplate.botPy,
+                ".env.example": DiscordBotTemplate.envExample,
+                "requirements.txt": DiscordBotTemplate.requirementsTxt,
+                ".gitignore": DiscordBotTemplate.gitignore,
+                "README.md": DiscordBotTemplate.readmeMarkdown
             ]
         }
 

@@ -238,6 +238,12 @@ public struct LeftExplorerDrawer: View {
             } label: {
                 Label("Ngôn ngữ lập trình mới (NuLang)", systemImage: "text.book.closed")
             }
+            Button {
+                _ = workspace.scaffoldStarterTemplate(kind: .discordBot)
+                liveServer.updateRootDirectory(workspace.rootURL)
+            } label: {
+                Label("Discord Bot Python", systemImage: "bubble.left.and.bubble.right")
+            }
         } label: {
             Label(preferences.tr("Tạo từ Mẫu (Starter Templates)", "Starter Templates"), systemImage: "rectangle.stack.badge.plus")
         }

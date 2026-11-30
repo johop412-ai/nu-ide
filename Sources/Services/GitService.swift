@@ -314,6 +314,142 @@ public final class GitService: ObservableObject {
         statusBanner = "Committed [\(shortSHA)]: \(msg)"
     }
 
+    /// Outcome of the one-tap Commit + Push action (see `commitAllAndPush`).
+    public enum CommitAndPushOutcome: Equatable {
+        case committedAndPushed
+        case committedNoRemote
+        case nothingToCommit
+        case notARepository
+        case failed
+    }
+
+    /// One-tap Commit + Push used by the header Tools menu.
+    ///
+    /// Mirrors exactly what the Git panel does by hand:
+    /// - SSH connected: real `git add -A && git commit` in the remote working
+    ///   directory (via `commitAll`), then `git push` via
+    ///   `executeGitCommandOnVPS` with the same GitHub-token askpass path.
+    /// - Local with a GitHub remote: `pushToGitHubREST` performs the atomic
+    ///   remote commit and records the matching local commit in
+    ///   `finalizeSuccessfulPush` (the same composition as the panel's Push
+    ///   button), using `resolvedGitHubToken` for auth.
+    /// - Local without a remote: falls back to a local snapshot commit via
+    ///   `commitAll` and honestly reports that nothing was pushed.
+    ///
+    /// A local workspace counts as a Git repository when this app already
+    /// tracks it (repo meta in `git.json` / legacy `.3012git.json`) or the
+    /// folder contains a real `.git` directory. Otherwise the action stops
+    /// with `.notARepository` and never silently initializes a repo.
+    public func commitAllAndPush(
+        message: String,
+        workspaceRoot: URL,
+        sshService: SSHWorkspaceService?,
+        githubToken: String
+    ) async -> (outcome: CommitAndPushOutcome, message: String) {
+        let msg = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !msg.isEmpty else {
+            return (.failed, L10n.tr("Vui lòng nhập nội dung commit.", "Please enter a commit message."))
+        }
+
+        // SSH path: the workspace lives on the VPS as a real git checkout.
+        if let ssh = sshService, ssh.isConnected {
+            let remoteDir = ssh.currentRemoteDirectory
+            let safeDir = remoteDir.replacingOccurrences(of: "'", with: "'\\''")
+            let probe = await ssh.executeCommandOnVPS("cd '\(safeDir)' && git rev-parse --is-inside-work-tree 2>/dev/null")
+            guard probe.contains("true") else {
+                let text = L10n.tr(
+                    "Thư mục trên VPS (\(remoteDir)) chưa phải là Git repository.",
+                    "The VPS folder (\(remoteDir)) is not a Git repository yet."
+                )
+                statusBanner = text
+                return (.notARepository, text)
+            }
+            await refreshStatus(workspaceRoot: workspaceRoot, sshService: ssh)
+            guard !changedFiles.isEmpty else {
+                let text = L10n.tr("Không có thay đổi để commit", "Nothing to commit — working tree is clean.")
+                statusBanner = text
+                return (.nothingToCommit, text)
+            }
+            await commitAll(message: msg, workspaceRoot: workspaceRoot, sshService: ssh)
+            let push = await ssh.executeGitCommandOnVPS(["push"], in: remoteDir, githubToken: githubToken)
+            if push.exitCode == 0 {
+                let text = L10n.tr(
+                    "Đã commit + push xong trên VPS (\(currentBranch)).",
+                    "Committed + pushed on the VPS (\(currentBranch))."
+                )
+                statusBanner = text
+                await refreshStatus(workspaceRoot: workspaceRoot, sshService: ssh)
+                return (.committedAndPushed, text)
+            }
+            let lowered = push.output.lowercased()
+            if lowered.contains("no remote") || lowered.contains("no upstream") || lowered.contains("does not appear to be a git repository") {
+                let text = L10n.tr(
+                    "Đã commit trên VPS (chưa có remote/upstream để push).",
+                    "Committed on the VPS (no remote/upstream configured to push to)."
+                )
+                statusBanner = text
+                return (.committedNoRemote, text)
+            }
+            let detail = push.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = L10n.tr(
+                "Đã commit trên VPS nhưng Push thất bại: \(detail)",
+                "Committed on the VPS but Push failed: \(detail)"
+            )
+            statusBanner = text
+            return (.failed, text)
+        }
+
+        // Local path: only proceed when this app already tracks the folder as
+        // a repo (meta file) or it carries a real .git directory.
+        loadLocalRepoMeta(workspaceRoot: workspaceRoot)
+        let fm = FileManager.default
+        let hasRepoMeta = fm.fileExists(atPath: metaFileURL(for: workspaceRoot).path)
+            || fm.fileExists(atPath: workspaceRoot.appendingPathComponent(".3012git.json").path)
+        let hasDotGit = fm.fileExists(atPath: workspaceRoot.appendingPathComponent(".git").path)
+        guard hasRepoMeta || hasDotGit else {
+            let text = L10n.tr(
+                "Thư mục này chưa phải là Git repository. Hãy Clone một repo GitHub hoặc Publish thư mục này lên GitHub trước (panel Git trong Explorer).",
+                "This folder is not a Git repository yet. Clone a GitHub repo or Publish this folder to GitHub first (Git panel in the Explorer)."
+            )
+            statusBanner = text
+            return (.notARepository, text)
+        }
+
+        await refreshStatus(workspaceRoot: workspaceRoot, sshService: nil)
+        if changedFiles.isEmpty && aheadCount == 0 {
+            let text = L10n.tr("Không có thay đổi để commit", "Nothing to commit — working tree is clean.")
+            statusBanner = text
+            return (.nothingToCommit, text)
+        }
+
+        if remoteOriginURL.isEmpty {
+            // Local-only repo: snapshot commit, nothing to push to.
+            if !changedFiles.isEmpty {
+                await commitAll(message: msg, workspaceRoot: workspaceRoot, sshService: nil)
+            }
+            let text = L10n.tr(
+                "Đã commit (chưa có remote để push)",
+                "Committed locally (no remote configured to push to)."
+            )
+            statusBanner = text
+            return (.committedNoRemote, text)
+        }
+
+        // GitHub remote: the REST push creates the remote commit atomically
+        // and records the local commit (same as the panel's Push button).
+        let pushed = await pushToGitHubREST(workspaceRoot: workspaceRoot, commitMessage: msg)
+        if pushed {
+            return (.committedAndPushed, statusBanner)
+        }
+        if lastPushRejectedNonFastForward {
+            return (.failed, statusBanner)
+        }
+        if statusBanner.contains("nothing to push") || statusBanner.contains("Không có thay đổi nào cần Push") {
+            return (.nothingToCommit, statusBanner)
+        }
+        return (.failed, statusBanner)
+    }
+
     public func discardChanges(for filePath: String, workspaceRoot: URL) async {
         guard WorkspaceManager.isSafeRelativeSyncPath(filePath) else { return }
         let rootCanon = WorkspaceManager.canonicalPath(workspaceRoot)
