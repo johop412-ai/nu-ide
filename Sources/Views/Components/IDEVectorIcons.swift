@@ -167,7 +167,7 @@ public struct IDEPillButton<LabelContent: View>: View {
     }
 }
 
-/// Bespoke 120Hz vector brand mark (`30` / `12` with Programmer's Slashed Zero & Active Gutter Rail)
+/// Bespoke 120Hz vector brand mark (`07` / `11` with Programmer's Slashed Zero & Active Gutter Rail)
 /// matching the iOS Home Screen AppIcon on an exact 1024-unit architectural grid.
 public struct IDECodeMarkVector: View {
     public var size: CGFloat = 22
@@ -252,15 +252,15 @@ public struct IDECodeMarkVector: View {
 
             // 2. Programmer's Slashed Zero Diagonal (drawn beneath the '0' stadium ring)
             var zeroSlash = Path()
-            zeroSlash.move(to: pt(618, 418))
-            zeroSlash.addLine(to: pt(770, 266))
+            zeroSlash.move(to: pt(318, 418))
+            zeroSlash.addLine(to: pt(470, 266))
             drawCtx.stroke(
                 zeroSlash,
                 with: .color(slashColor),
                 style: StrokeStyle(lineWidth: (size < 28 ? 44 : 38) * u, lineCap: .round)
             )
 
-            // 3. Bespoke Monospace Numerals: 3 0 / 1 2
+            // 3. Bespoke Monospace Numerals: 0 7 / 1 1
             let inkColor = showTileBackground
                 ? Color(red: 241 / 255, green: 245 / 255, blue: 249 / 255)
                 : secondaryColor
@@ -271,17 +271,14 @@ public struct IDECodeMarkVector: View {
             )
 
             var numerals = Path()
-            // Digit '3'
-            numerals.move(to: pt(304, 216))
-            numerals.addLine(to: pt(484, 216))
-            numerals.addLine(to: pt(378, 326))
-            numerals.addLine(to: pt(418, 326))
-            numerals.addCurve(to: pt(394, 468), control1: pt(498, 326), control2: pt(502, 468))
-            numerals.addCurve(to: pt(296, 426), control1: pt(338, 468), control2: pt(308, 450))
-
             // Digit '0' stadium ring
-            let zeroRect = CGRect(x: 602 * u, y: 216 * u, width: 184 * u, height: 252 * u)
+            let zeroRect = CGRect(x: 302 * u, y: 216 * u, width: 184 * u, height: 252 * u)
             numerals.addPath(RoundedRectangle(cornerRadius: 92 * u, style: .circular).path(in: zeroRect))
+
+            // Digit '7'
+            numerals.move(to: pt(604, 216))
+            numerals.addLine(to: pt(788, 216))
+            numerals.addLine(to: pt(694, 468))
 
             // Digit '1'
             numerals.move(to: pt(326, 612))
@@ -290,12 +287,12 @@ public struct IDECodeMarkVector: View {
             numerals.move(to: pt(312, 808))
             numerals.addLine(to: pt(480, 808))
 
-            // Digit '2'
-            numerals.move(to: pt(604, 620))
-            numerals.addCurve(to: pt(696, 556), control1: pt(614, 556), control2: pt(664, 556))
-            numerals.addCurve(to: pt(752, 676), control1: pt(772, 556), control2: pt(800, 616))
-            numerals.addLine(to: pt(602, 808))
-            numerals.addLine(to: pt(790, 808))
+            // Digit '1' (second)
+            numerals.move(to: pt(616, 612))
+            numerals.addLine(to: pt(686, 556))
+            numerals.addLine(to: pt(686, 808))
+            numerals.move(to: pt(602, 808))
+            numerals.addLine(to: pt(770, 808))
 
             drawCtx.stroke(numerals, with: .color(inkColor), style: numeralStroke)
 
@@ -316,7 +313,7 @@ public struct IDECodeMarkVector: View {
     }
 }
 
-/// Single-line horizontal `3012_` bespoke developer wordmark (with slashed zero and emerald terminal block cursor).
+/// Single-line horizontal `0711_` bespoke developer wordmark (with slashed zero and emerald terminal block cursor).
 public struct Brand3012WordmarkView: View {
     public var height: CGFloat = 28
     public var inkColor: Color = .primary
@@ -340,27 +337,24 @@ public struct Brand3012WordmarkView: View {
 
             // Emerald Slashed Zero inside '0'
             var slash = Path()
-            slash.move(to: pt(126, 78))
-            slash.addLine(to: pt(178, 24))
+            slash.move(to: pt(19, 78))
+            slash.addLine(to: pt(71, 24))
             context.stroke(
                 slash,
                 with: .color(accentColor),
                 style: StrokeStyle(lineWidth: 12 * u, lineCap: .round)
             )
 
-            // Single-line custom vector '3 0 1 2'
+            // Single-line custom vector '0 7 1 1'
             var word = Path()
-            // '3'
-            word.move(to: pt(10, 10))
-            word.addLine(to: pt(66, 10))
-            word.addLine(to: pt(32, 46))
-            word.addLine(to: pt(46, 46))
-            word.addCurve(to: pt(38, 92), control1: pt(72, 46), control2: pt(74, 92))
-            word.addCurve(to: pt(7, 78), control1: pt(20, 92), control2: pt(11, 86))
-
             // '0'
-            let zRect = CGRect(x: 120 * u, y: 10 * u, width: 64 * u, height: 82 * u)
+            let zRect = CGRect(x: 13 * u, y: 10 * u, width: 64 * u, height: 82 * u)
             word.addPath(RoundedRectangle(cornerRadius: 32 * u, style: .circular).path(in: zRect))
+
+            // '7'
+            word.move(to: pt(117, 10))
+            word.addLine(to: pt(187, 10))
+            word.addLine(to: pt(150, 92))
 
             // '1'
             word.move(to: pt(242, 28))
@@ -369,12 +363,12 @@ public struct Brand3012WordmarkView: View {
             word.move(to: pt(238, 92))
             word.addLine(to: pt(294, 92))
 
-            // '2'
-            word.move(to: pt(344, 30))
-            word.addCurve(to: pt(375, 10), control1: pt(348, 10), control2: pt(364, 10))
-            word.addCurve(to: pt(393, 50), control1: pt(400, 10), control2: pt(410, 30))
-            word.addLine(to: pt(342, 92))
-            word.addLine(to: pt(408, 92))
+            // '1' (second)
+            word.move(to: pt(351, 28))
+            word.addLine(to: pt(375, 10))
+            word.addLine(to: pt(375, 92))
+            word.move(to: pt(347, 92))
+            word.addLine(to: pt(403, 92))
 
             context.stroke(
                 word,
@@ -390,7 +384,7 @@ public struct Brand3012WordmarkView: View {
             )
         }
         .frame(width: width, height: height)
-        .accessibilityLabel("3012")
+        .accessibilityLabel("0711")
     }
 }
 
