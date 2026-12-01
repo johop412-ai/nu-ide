@@ -440,13 +440,13 @@ public struct SettingsAndThemesSheet: View {
                 }
             }
             .navigationTitle(preferences.tr(
-                "Cài đặt 3012 IDE",
-                "3012 IDE Settings",
-                zh: "3012 IDE 设置",
-                ja: "3012 IDE 設定",
-                ko: "3012 IDE 설정",
-                ru: "Настройки 3012 IDE",
-                es: "Ajustes de 3012 IDE"
+                "Cài đặt 0711",
+                "0711 Settings",
+                zh: "0711 设置",
+                ja: "0711 設定",
+                ko: "0711 설정",
+                ru: "Настройки 0711",
+                es: "Ajustes de 0711"
             ))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
