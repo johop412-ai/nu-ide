@@ -2914,7 +2914,7 @@ public struct MainIDEWorkspaceView: View {
             (preferences.tr("Gắn Terminal Linux VPS & Mở Dự Án SSH (0 Upload)", "Attach Linux VPS Terminal & Mount SSH Project"), "server.rack", {
                 showSSHQuickSheet = true
             }),
-            (preferences.tr("Ngôn ngữ Giao diện & Thông tin Tác giả (\(IDEAuthorInfo.telegramHandle))", "Interface Language & Author Info (\(IDEAuthorInfo.telegramHandle))"), "globe", {
+            (preferences.tr("Ngôn ngữ Giao diện", "Interface Language"), "globe", {
                 showSettingsSheet = true
             }),
             (preferences.tr("Mở Cài đặt, Theme & Font chữ", "Open Themes, Fonts & IDE Settings"), "slider.horizontal.3", {
