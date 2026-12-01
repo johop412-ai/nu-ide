@@ -64,6 +64,7 @@ public struct MainIDEWorkspaceView: View {
     @ObservedObject var daemonService: LocalDaemonService
     @ObservedObject var pcSyncService: PCSyncService
     @ObservedObject private var githubAuth = GitHubAccountService.shared
+    @ObservedObject private var nuFunStore = NuFunStore.shared
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -87,6 +88,7 @@ public struct MainIDEWorkspaceView: View {
     @State private var showOpenFolderHubSheet: Bool = false
     @State private var showGitHubSheet: Bool = false
     @State private var githubSheetInitialTab: Int = 0
+    @State private var showNuFunSheet: Bool = false
 
     @State private var isFullScreenZenMode: Bool = false
     @State private var isEditorKeyboardActive: Bool = false
@@ -300,6 +302,10 @@ public struct MainIDEWorkspaceView: View {
 
                 }
             }
+
+            // Nu Fun confetti celebration overlay (fires on deploy / push success).
+            ConfettiView(trigger: nuFunStore.confettiTrigger)
+                .zIndex(60)
         }
         .onAppear {
             workspace.onFileSavedOrChanged = { [weak liveServer] in
@@ -578,6 +584,9 @@ public struct MainIDEWorkspaceView: View {
                 withAnimation { showBottomPanel = true }
             }
         }
+        .sheet(isPresented: $showNuFunSheet) {
+            NuFunPanel(preferences: preferences)
+        }
         .compatibleTextInputAlert(
             preferences.tr("Tạo File Mới", "New File"),
             isPresented: $showQuickNewFileAlert,
@@ -646,6 +655,9 @@ public struct MainIDEWorkspaceView: View {
             if result.outcome == .committedAndPushed || result.outcome == .committedNoRemote {
                 workspace.resetDiffBaselineToCurrentDisk(with: gitService.commits.first?.snapshotFiles)
             }
+            if result.outcome == .committedAndPushed {
+                NuFunStore.shared.recordPush()
+            }
             presentActionResult(
                 title: preferences.tr("Commit + Push", "Commit + Push"),
                 message: result.message
@@ -677,6 +689,11 @@ public struct MainIDEWorkspaceView: View {
         )
         Task {
             let result = await sshService.deployWorkspaceToVPS(workspaceRoot: root, workspaceName: folderName)
+            // deployWorkspaceToVPS returns a summary string; a started
+            // entry point ("Đã khởi động ...") is the success signal.
+            if result.contains("Đã khởi động") {
+                NuFunStore.shared.recordDeploy()
+            }
             presentActionResult(title: title, message: result)
         }
     }
@@ -1786,6 +1803,7 @@ public struct MainIDEWorkspaceView: View {
                 },
                 onCommitAndPush: { runCommitAndPush() },
                 onDeployToVPS: { runDeployToVPS() },
+                onOpenNuFun: { showNuFunSheet = true },
                 onOpenDaemonManager: { showDaemonManagerSheet = true },
                 onOpenTheos: { showTheosBuilderSheet = true },
                 onOpenXtool: { showXtoolBuilderSheet = true },
@@ -2724,6 +2742,7 @@ public struct MainIDEWorkspaceView: View {
             bottomTab = .output
             withAnimation { showBottomPanel = true }
             Task { @MainActor () -> Void in
+                NuFunStore.shared.recordRun()
                 await runner.runCode(code: active.content, language: active.language, fileName: active.title, sshService: sshService)
             }
         }
@@ -2969,6 +2988,7 @@ private struct HeaderToolsMenuView: View, Equatable {
     let onScaffoldStarter: (ProjectStarterKind) -> Void
     let onCommitAndPush: () -> Void
     let onDeployToVPS: () -> Void
+    let onOpenNuFun: () -> Void
     let onOpenDaemonManager: () -> Void
     let onOpenTheos: () -> Void
     let onOpenXtool: () -> Void
@@ -3108,6 +3128,10 @@ private struct HeaderToolsMenuView: View, Equatable {
 
             Button(action: onDeployToVPS) {
                 Label(tr("Đẩy lên VPS & Chạy", "Deploy to VPS & Run", nil, nil, nil, nil, nil), systemImage: "server.rack")
+            }
+
+            Button(action: onOpenNuFun) {
+                Label(tr("Thú cưng & Huy hiệu", "Pet & Badges", nil, nil, nil, nil, nil), systemImage: "pawprint.fill")
             }
 
             Button(action: onOpenPowerTools) {

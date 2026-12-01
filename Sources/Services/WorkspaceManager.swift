@@ -586,6 +586,7 @@ public final class WorkspaceManager: ObservableObject {
         }
         onFileSavedOrChanged?()
         onAnyTabSavedWithURL?(openTabs[idx].fileURL, openTabs[idx].content)
+        NuFunStore.shared.recordSave()
     }
 
     public func saveAllTabs() {
